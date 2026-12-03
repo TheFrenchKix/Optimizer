@@ -14,6 +14,8 @@
     Simulation : aucune modification n'est effectuee.
 .PARAMETER Restore
     Mode console : restaure la derniere session de sauvegarde.
+.PARAMETER Preset
+    Safe | Standard | Max : jeu d'optimisations utilise par -Auto (defaut : Standard).
 .PARAMETER NoElevate
     Ne tente pas de relancer le script en administrateur.
 
@@ -29,7 +31,8 @@ param(
     [switch]$Auto,
     [switch]$DryRun,
     [switch]$Restore,
-    [switch]$NoElevate
+    [switch]$NoElevate,
+    [ValidateSet("Safe", "Standard", "Max")][string]$Preset = "Standard"
 )
 
 $ErrorActionPreference = 'Continue'
@@ -50,6 +53,7 @@ if (-not $isAdmin -and -not $NoElevate -and -not $DryRun) {
     foreach ($name in @('NoGui', 'Auto', 'DryRun', 'Restore')) {
         if ($PSBoundParameters.ContainsKey($name) -and $PSBoundParameters[$name]) { $argList += ('-' + $name) }
     }
+    $argList += @('-Preset', $Preset)
     try {
         Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs
     }
@@ -61,7 +65,7 @@ if (-not $isAdmin -and -not $NoElevate -and -not $DryRun) {
 }
 
 # Chargement des modules (meme dossier)
-foreach ($module in @('Utils.ps1', 'Hardware.ps1', 'Benchmark.ps1', 'Optimize.ps1', 'Restore.ps1', 'UI.ps1')) {
+foreach ($module in @('Utils.ps1', 'Hardware.ps1', 'Benchmark.ps1', 'Optimize.ps1', 'Network.ps1', 'Restore.ps1', 'UI.ps1')) {
     $path = Join-Path $Root $module
     if (-not (Test-Path -LiteralPath $path)) {
         Write-Host "Module manquant : $path" -ForegroundColor Red
@@ -81,7 +85,7 @@ try {
     elseif ($Auto) {
         $hw = Get-FPSHardware
         $before = Get-FPSSnapshot -Label 'Avant' -Samples 5
-        $result = Invoke-FPSOptimization -DryRun:$DryRun
+        $result = Invoke-FPSOptimization -OptionIds (Get-FPSPresetIds -Preset $Preset) -DryRun:$DryRun
         $after = Get-FPSSnapshot -Label 'Apres' -Samples 5
         $analysis = Get-FPSAnalysis -Hardware $hw
         $report = New-FPSHtmlReport -Before $before -After $after -Hardware $hw -Analysis $analysis -Manifest $result.Manifest

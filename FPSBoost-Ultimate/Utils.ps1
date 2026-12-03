@@ -31,6 +31,7 @@ $script:FPS = @{
     ExportedKeys = @{}
     OurPlanGuid = $null
     Snapshots   = @{}
+    NetResults  = @{}
 }
 
 # --------------------------------------------------------------------------

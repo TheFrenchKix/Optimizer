@@ -9,6 +9,7 @@
       * plan d'alimentation actif d'origine (re-import du .pow si supprime),
         suppression du plan "FPSBoost Ultimate" cree,
       * mode de demarrage des services (y compris "Automatique (differe)"),
+      * reglages avances et gestion d'alimentation des cartes reseau,
       * animations de la zone client (SystemParametersInfo).
 
     Limites (par nature) : les nettoyages de fichiers (TEMP, Prefetch, caches)
@@ -136,6 +137,12 @@ function Restore-FPSSession {
         if ($step) { $okCount++ } else { $koCount++ }
     }
 
+    # Phase 6 : cartes reseau (proprietes avancees, gestion d'alimentation)
+    foreach ($e in @($entries | Where-Object { $_.Type -in @('NetAdapterProperty', 'NetAdapterPower') })) {
+        $step = Invoke-FPSStep -Name ("Carte reseau " + $e.AdapterName) -Action { Restore-FPSNetEntry -Entry $e }
+        if ($step) { $okCount++ } else { $koCount++ }
+    }
+
     # Informations : elements non restaurables par nature
     foreach ($e in @($entries | Where-Object { $_.Type -eq 'Cleanup' })) {
         Write-FPSLog 'INFO' ("Non restaurable (suppression definitive) : {0} - {1} liberes" -f $e.Label, $e.Freed)
@@ -188,6 +195,7 @@ function Invoke-FPSRestore {
 if ($MyInvocation.InvocationName -ne '.') {
     $here = Split-Path -Parent $MyInvocation.MyCommand.Path
     if (-not (Get-Command 'Write-FPSLog' -ErrorAction SilentlyContinue)) { . (Join-Path $here 'Utils.ps1') }
+    if (-not (Get-Command 'Restore-FPSNetEntry' -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $here 'Network.ps1'))) { . (Join-Path $here 'Network.ps1') }
     Initialize-FPSContext -Root $here
 
     try {

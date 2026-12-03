@@ -254,6 +254,10 @@ function Get-FPSResizableBarStatus {
 
     $nv = $Gpus | Where-Object { $_.Vendor -eq 'NVIDIA' } | Select-Object -First 1
     if (-not $nv) { return 'Indetermine (verifier dans le BIOS / le logiciel du GPU)' }
+    # Resizable BAR n'est pas pris en charge avant Turing (RTX 20) : GTX 9/10, Quadro P/M, etc.
+    if ($nv.Name -match 'GTX\s*(9|10)\d\d|Quadro\s+[PMK]\d|GT\s*\d{3}|TITAN\s+(X|Xp|V)\b') {
+        return 'Non pris en charge par ce GPU (architecture anterieure a Turing)'
+    }
 
     $smi = Get-FPSNvidiaSmiPath
     if (-not $smi) { return 'Indetermine (nvidia-smi introuvable)' }
@@ -505,8 +509,14 @@ function Get-FPSAnalysis {
     <# Analyse complete en lecture seule (utilisee par l'interface et le rapport). #>
     param($Hardware)
     if (-not $Hardware) { $Hardware = Get-FPSHardware }
-    Write-FPSLog 'INFO' 'Analyse (overlays, demarrage, memoire virtuelle, NVIDIA)...'
+    Write-FPSLog 'INFO' 'Analyse (securite, MSI, BIOS, overlays, demarrage, memoire virtuelle, NVIDIA)...'
+    $security = Get-FPSSecurityStatus
     return [pscustomobject]@{
+        Security    = $security
+        BiosAdvice  = @(Get-FPSBiosAdvice -Hardware $Hardware -Security $security)
+        MsiAudit    = @(Get-FPSMsiAudit)
+        PowerInfo   = Get-FPSPowerInfo
+        Network     = $(if (Get-Command 'Get-FPSNetworkInfo' -ErrorAction SilentlyContinue) { Get-FPSNetworkInfo } else { $null })
         Overlays    = @(Get-FPSOverlays)
         Startup     = @(Get-FPSStartupApps)
         VirtualMem  = Get-FPSVirtualMemory
@@ -531,4 +541,116 @@ function Save-FPSNvidiaReport {
     }
     Set-Content -LiteralPath $Path -Value $sb.ToString() -Encoding UTF8
     return $Path
+}
+
+# --------------------------------------------------------------------------
+# Securite, MSI, alimentation, conseils BIOS (LECTURE SEULE)
+# --------------------------------------------------------------------------
+
+function Get-FPSSecurityStatus {
+    <#
+    .SYNOPSIS VBS / HVCI / TPM / Secure Boot - affiche l'etat, ne modifie RIEN.
+    .NOTES    Desactiver VBS/HVCI est un choix de securite (et certains anti-cheat
+              comme Vanguard ou FACEIT l'exigent) : FPSBoost ne le fait jamais.
+    #>
+    $vbs = 'Inconnu'; $hvci = 'Inconnu'
+    try {
+        $dg = Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop
+        switch ([int]$dg.VirtualizationBasedSecurityStatus) {
+            0 { $vbs = 'Desactive' } 1 { $vbs = 'Active mais non demarre' } 2 { $vbs = 'En cours d''execution' }
+        }
+        $hvci = if (@($dg.SecurityServicesRunning) -contains 2) { 'Actif (Integrite de la memoire)' } else { 'Inactif' }
+    } catch { }
+
+    $tpm = 'Inconnu'
+    if (-not (Test-IsAdmin)) {
+        return [pscustomobject]@{ Vbs = $vbs; Hvci = $hvci; Tpm = 'Inconnu (droits administrateur requis)'; SecureBoot = 'Inconnu (droits administrateur requis)' }
+    }
+    try { $t = Get-Tpm -ErrorAction Stop; $tpm = $(if ($t.TpmPresent -and $t.TpmReady) { 'Present et pret' } elseif ($t.TpmPresent) { 'Present (non pret)' } else { 'Absent' }) } catch { }
+
+    $sb = 'Inconnu'
+    try { $sb = $(if (Confirm-SecureBootUEFI -ErrorAction Stop) { 'Actif' } else { 'Inactif' }) } catch { }
+
+    return [pscustomobject]@{ Vbs = $vbs; Hvci = $hvci; Tpm = $tpm; SecureBoot = $sb }
+}
+
+function Get-FPSMsiAudit {
+    <# Etat du mode MSI (interruptions) des GPU et cartes reseau PCI - lecture seule. #>
+    $rows = @()
+    try {
+        foreach ($d in @(Get-PnpDevice -Class 'Display', 'Net' -PresentOnly -ErrorAction Stop)) {
+            if ($d.InstanceId -notlike 'PCI\*') { continue }
+            $p = 'HKLM:\SYSTEM\CurrentControlSet\Enum\{0}\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties' -f $d.InstanceId
+            $state = 'Non defini (comportement par defaut du pilote)'
+            $s = Get-RegState -Path $p -Name 'MSISupported'
+            if ($s.ValueExisted) { $state = $(if ([int]$s.Value -eq 1) { 'MSI active' } else { 'MSI desactive' }) }
+            $rows += [pscustomobject]@{ Device = $d.FriendlyName; Class = $d.Class; Msi = $state }
+        }
+    } catch { }
+    return $rows
+}
+
+function Get-FPSPowerInfo {
+    $plan = Get-FPSPowerPlans | Where-Object { $_.Active } | Select-Object -First 1
+    $fast = Get-RegState -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name 'HiberbootEnabled'
+    $fsText = if (-not $fast.ValueExisted) { 'Valeur absente (actif par defaut si l''hibernation est disponible)' } elseif ([int]$fast.Value -eq 1) { 'Actif' } else { 'Desactive' }
+    return [pscustomobject]@{
+        ActivePlan  = $(if ($plan) { $plan.Name } else { 'Inconnu' })
+        FastStartup = $fsText
+    }
+}
+
+function Get-FPSBiosAdvice {
+    <#
+    .SYNOPSIS Conseils BIOS / materiel hierarchises par niveau de preuve (lecture seule).
+    #>
+    param($Hardware, $Security)
+
+    $rows = New-Object System.Collections.ArrayList
+    function Add-Advice([string]$topic, [string]$state, [string]$advice, [string]$evidence) {
+        [void]$rows.Add([pscustomobject]@{ Topic = $topic; State = $state; Advice = $advice; Evidence = $evidence })
+    }
+
+    # EXPO / XMP
+    $xmpAdvice = 'Aucune action.'
+    if ($Hardware.Xmp -match 'INACTIF|JEDEC de base') {
+        $xmpAdvice = 'Activer le profil EXPO/XMP dans le BIOS (puis valider la stabilite). C''est l''un des reglages au meilleur rapport gain/risque, surtout quand le CPU limite les FPS.'
+    }
+    Add-Advice 'Memoire EXPO / XMP' $Hardware.Xmp $xmpAdvice 'Constat constant dans les guides ; chiffres constructeur (ex. ASUS jusqu''a +16 %) non independants'
+
+    # Resizable BAR
+    $rb = $Hardware.ReBar
+    $rbAdvice = 'Aucune action.'
+    if ($rb -match 'INACTIF') { $rbAdvice = 'Activer Above 4G Decoding + Resizable BAR dans le BIOS. Gain moyen faible, tres variable selon les jeux ; verifier les 1% lows apres activation.' }
+    elseif ($rb -match 'Non pris en charge') { $rbAdvice = 'Rien a faire : ce GPU ne gere pas Resizable BAR.' }
+    Add-Advice 'Resizable BAR' $rb $rbAdvice 'TechPowerUp (22 jeux) : +2 a 4 % en moyenne, jusqu''a ~+20 % dans quelques jeux, regressions possibles (~-7 %)'
+
+    # Age du BIOS
+    $biosState = ('{0} {1} ({2})' -f $Hardware.Bios.Vendor, $Hardware.Bios.Version, $Hardware.Bios.Date)
+    $biosAdvice = 'Aucune action.'
+    try {
+        $age = ((Get-Date) - [datetime]$Hardware.Bios.Date).TotalDays / 365.25
+        if ($age -gt 2) { $biosAdvice = ('BIOS date de {0:N1} ans : consultez le site du constructeur de la carte mere pour une mise a jour (microcode, stabilite memoire). Ne l''effectuez que si elle corrige un probleme ou apporte un support utile : risque non nul.' -f $age) }
+    } catch { }
+    Add-Advice 'Version du BIOS' $biosState $biosAdvice 'Recommandation generale (non chiffree)'
+
+    # Virtualization-based security
+    $vbsAdvice = 'Aucune action.'
+    if ($Security.Vbs -eq 'En cours d''execution' -or $Security.Hvci -like 'Actif*') {
+        $vbsAdvice = 'VBS/HVCI actif : cout mesure jusqu''a ~5-10 % dans certains jeux (souvent < 5 %). FPSBoost ne le desactive pas : c''est un compromis securite (et certains anti-cheat l''exigent). Decision manuelle : Securite Windows > Isolation du noyau.'
+    }
+    Add-Advice 'VBS / Integrite de la memoire' ('VBS : {0} - HVCI : {1}' -f $Security.Vbs, $Security.Hvci) $vbsAdvice 'Tom''s Hardware (15 jeux, RTX 4090) : jusqu''a -10 %, ~5-10 % constant ; PCWorld : < 6 % ; Flight Simulator le plus touche'
+
+    # TPM / Secure Boot (anti-cheat)
+    Add-Advice 'TPM / Secure Boot' ('TPM : {0} - Secure Boot : {1}' -f $Security.Tpm, $Security.SecureBoot) 'Ne pas desactiver : Valorant (Vanguard), FACEIT et Windows 11 en dependent.' 'Prerequis anti-cheat'
+
+    # C-states / PBO / OC
+    Add-Advice 'C-states, PBO, overclocking' 'Non modifie' 'Laisser les valeurs par defaut sauf besoin precis : aucun gain independant reproductible trouve, risque de chaleur/instabilite (PC-Tuning deconseille de forcer C0 avec Turbo/PBO).' 'PC-Tuning (benchmark-first)'
+
+    # Gestion d'energie du processeur
+    if ($Hardware.Cpu.Name -match 'Ryzen') {
+        Add-Advice 'CPU AMD Ryzen' 'Detecte' 'Installer le pilote chipset AMD a jour (il fournit le plan d''alimentation optimise Ryzen) avant de choisir un plan.' 'Recommandation AMD'
+    }
+
+    return $rows
 }

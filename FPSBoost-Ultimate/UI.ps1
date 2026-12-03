@@ -225,7 +225,18 @@ function Update-UIAnalysis {
         $script:UI.Analysis = $a
 
         $t = New-Object System.Text.StringBuilder
-        [void]$t.AppendLine('=== OVERLAYS DETECTES ===')
+        [void]$t.AppendLine('=== CONSEILS BIOS / MATERIEL (lecture seule) ===')
+        foreach ($b in $a.BiosAdvice) {
+            [void]$t.AppendLine(('  * {0} : {1}' -f $b.Topic, $b.State))
+            [void]$t.AppendLine(('      -> {0}' -f $b.Advice))
+            [void]$t.AppendLine(('      preuves : {0}' -f $b.Evidence))
+        }
+        [void]$t.AppendLine(''); [void]$t.AppendLine('=== MODE MSI (GPU / RESEAU) ===')
+        foreach ($m in $a.MsiAudit) { [void]$t.AppendLine(('  - {0} : {1}' -f $m.Device, $m.Msi)) }
+        [void]$t.AppendLine(''); [void]$t.AppendLine('=== ALIMENTATION ===')
+        [void]$t.AppendLine(('  Plan actif : {0} | Demarrage rapide : {1}' -f $a.PowerInfo.ActivePlan, $a.PowerInfo.FastStartup))
+
+        [void]$t.AppendLine(''); [void]$t.AppendLine('=== OVERLAYS DETECTES ===')
         if ($a.Overlays.Count -eq 0) { [void]$t.AppendLine('  Aucun overlay connu detecte.') }
         foreach ($o in $a.Overlays) { [void]$t.AppendLine(('  - {0}  [{1}]' -f $o.Overlay, $o.Processes)) }
 
@@ -277,6 +288,40 @@ function Get-UICheckedIds {
     $ids = @()
     foreach ($item in $script:UI.OptList.Items) { if ($item.Checked) { $ids += [string]$item.Tag } }
     return $ids
+}
+
+function Set-UIPreset {
+    param([string]$Preset)
+    $ids = @(Get-FPSPresetIds -Preset $Preset)
+    foreach ($it in $script:UI.OptList.Items) { $it.Checked = ($ids -contains [string]$it.Tag) }
+    Set-UIStatus ("Preset {0} : {1} optimisation(s)." -f $Preset, $ids.Count)
+}
+
+function Update-UIAudit {
+    Invoke-UIAction 'Audit de l''etat actuel...' {
+        $audit = @(Get-FPSAudit)
+        foreach ($it in $script:UI.OptList.Items) {
+            $row = $audit | Where-Object { $_.Id -eq [string]$it.Tag } | Select-Object -First 1
+            if ($row) { $it.SubItems[2].Text = $row.Status }
+        }
+    }
+}
+
+function Invoke-UIGpuPreference {
+    if (-not (Test-IsAdmin)) {
+        [void][System.Windows.Forms.MessageBox]::Show('Les privileges administrateur sont requis.', 'FPSBoost Ultimate', 'OK', 'Warning'); return
+    }
+    $dlg = New-Object System.Windows.Forms.OpenFileDialog
+    $dlg.Title = 'Choisissez l''executable du jeu'
+    $dlg.Filter = 'Executable (*.exe)|*.exe'
+    if ($dlg.ShowDialog() -ne 'OK') { return }
+    $exe = $dlg.FileName
+    $q = "Forcer le GPU hautes performances pour :`r`n$exe`r`n`r`n(Equivalent de Parametres > Affichage > Graphiques. Annulable via l'onglet Restauration.)"
+    if ([System.Windows.Forms.MessageBox]::Show($q, 'Preference GPU', 'YesNo', 'Question') -ne 'Yes') { return }
+    Invoke-UIAction 'Preference GPU...' {
+        $session = Invoke-FPSGpuPreference -ExePath $exe -Preference 2
+        [void][System.Windows.Forms.MessageBox]::Show("Preference GPU appliquee (session $session).", 'FPSBoost Ultimate', 'OK', 'Information')
+    }
 }
 
 function Invoke-UIApply {
@@ -376,6 +421,41 @@ function Update-UIRestoreList {
     }
 }
 
+function Update-UINetwork {
+    Invoke-UIAction 'Analyse reseau...' {
+        $n = Get-FPSNetworkInfo
+        $script:UI.Network = $n
+        $t = New-Object System.Text.StringBuilder
+        [void]$t.AppendLine('=== CARTES CONNECTEES ===')
+        foreach ($a in $n.Adapters) { [void]$t.AppendLine(('  - {0} [{1}] {2} - {3}' -f $a.Name, $a.Medium, $a.LinkSpeed, $a.Description)) }
+        [void]$t.AppendLine(('  Passerelle : {0} | DNS : {1}' -f $n.Gateway, ($n.Dns -join ', ')))
+        if ($n.Wifi) { [void]$t.AppendLine(('  Wi-Fi : {0} | bande {1} | canal {2} | signal {3}' -f $n.Wifi.Radio, $n.Wifi.Band, $n.Wifi.Channel, $n.Wifi.Signal)) }
+        [void]$t.AppendLine(''); [void]$t.AppendLine('=== CONSEILS ===')
+        foreach ($a in $n.Advice) { [void]$t.AppendLine('  * ' + $a) }
+        [void]$t.AppendLine(''); [void]$t.AppendLine('=== REGLAGES AVANCES DES CARTES (lecture seule) ===')
+        foreach ($r in $n.Advanced) { [void]$t.AppendLine(('  - {0} / {1} = {2}   [{3}]' -f $r.Adapter, $r.Setting, $r.Value, $r.Note)) }
+        [void]$t.AppendLine(''); [void]$t.AppendLine('=== TCP / REGLAGES LEGACY ===')
+        foreach ($r in $n.Tcp) { [void]$t.AppendLine(('  - {0} : {1}  ->  {2}' -f $r.Item, $r.Value, $r.Verdict)) }
+        [void]$t.AppendLine(''); [void]$t.AppendLine('=== TWEAKS POPULAIRES NON APPLIQUES (et pourquoi) ===')
+        foreach ($r in $n.NotApplied) { [void]$t.AppendLine(('  x {0}' -f $r.Tweak)); [void]$t.AppendLine(('      {0}' -f $r.Reason)) }
+        $script:UI.NetBox.Text = $t.ToString()
+    }
+}
+
+function Invoke-UINetTest {
+    param([string]$Label)
+    Invoke-UIAction ("Test de latence '{0}'..." -f $Label) {
+        $target = $script:UI.NetHost.Text.Trim()
+        $r = Test-FPSNetworkQuality -Target $target
+        $script:FPS.NetResults[$Label] = $r
+        $text = ''
+        foreach ($k in @('Avant', 'Apres')) {
+            if ($script:FPS.NetResults.ContainsKey($k)) { $text += (Format-FPSNetQualityText $script:FPS.NetResults[$k] $k) + "`r`n`r`n" }
+        }
+        $script:UI.NetBox.Text = $text
+    }
+}
+
 function Invoke-UIRestore {
     param([bool]$All)
 
@@ -457,7 +537,7 @@ function Show-FPSMainForm {
 
     $navItems = @(
         @('Hardware', 'Materiel'), @('Analysis', 'Analyse'), @('Optimize', 'Optimisations'),
-        @('Bench', 'Benchmark'), @('Restore', 'Restauration'), @('Log', 'Journal')
+        @('Bench', 'Benchmark'), @('Network', 'Reseau'), @('Restore', 'Restauration'), @('Log', 'Journal')
     )
     foreach ($n in $navItems) {
         $b = New-Object System.Windows.Forms.Button
@@ -534,13 +614,16 @@ function Show-FPSMainForm {
 
     # ---------------- Page Optimisations
     $p = New-UIPage 'Optimisations' 'Cochez les optimisations. Tout est sauvegarde avant modification et annulable. Defender, Windows Update, BCDEdit et HPET/TSC ne sont jamais touches.'
-    $lv = New-UIListView -Columns @('Optimisation', 'Description') -Widths @(320, 700) -Checks $true
+    $lv = New-UIListView -Columns @('Optimisation', 'Preuve', 'Etat actuel', 'Description') -Widths @(270, 100, 100, 620) -Checks $true
     foreach ($opt in (Get-FPSCatalog)) {
         $grp = $null
         foreach ($g in $lv.Groups) { if ($g.Name -eq $opt.Category) { $grp = $g } }
         if (-not $grp) { $grp = New-Object System.Windows.Forms.ListViewGroup($opt.Category, $opt.Category); [void]$lv.Groups.Add($grp) }
         $item = New-Object System.Windows.Forms.ListViewItem($opt.Name)
+        [void]$item.SubItems.Add($opt.Evidence)
+        [void]$item.SubItems.Add('-')
         [void]$item.SubItems.Add($opt.Description)
+        $item.ForeColor = switch ($opt.Evidence) { 'Documente' { $T.Text } 'Experimental' { $T.Danger } default { $T.Muted } }
         $item.Tag = $opt.Id
         $item.Checked = [bool]$opt.Default
         $item.Group = $grp
@@ -558,11 +641,17 @@ function Show-FPSMainForm {
     $btn = New-UIButton 'Recommandees' 140
     $btn.Add_Click({ foreach ($it in $script:UI.OptList.Items) { $id = $it.Tag; $it.Checked = [bool](@(Get-FPSCatalog | Where-Object { $_.Id -eq $id })[0].Default) } })
     $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
-    $btn = New-UIButton 'Tout cocher' 120
-    $btn.Add_Click({ foreach ($it in $script:UI.OptList.Items) { $it.Checked = $true } })
+    foreach ($preset in @('Safe', 'Standard', 'Max')) {
+        $btn = New-UIButton ("Preset " + $preset) 120
+        $btn.Tag = $preset
+        $btn.Add_Click({ param($s, $e) Set-UIPreset ([string]$s.Tag) })
+        $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
+    }
+    $btn = New-UIButton 'Auditer l''etat' 140
+    $btn.Add_Click({ Update-UIAudit })
     $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
-    $btn = New-UIButton 'Tout decocher' 130
-    $btn.Add_Click({ foreach ($it in $script:UI.OptList.Items) { $it.Checked = $false } })
+    $btn = New-UIButton 'GPU d''un jeu...' 140
+    $btn.Add_Click({ Invoke-UIGpuPreference })
     $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
     $script:UI.Pages['Optimize'] = $p.Page; $content.Controls.Add($p.Page)
 
@@ -585,6 +674,32 @@ function Show-FPSMainForm {
     $btn.Add_Click({ Start-Process explorer.exe -ArgumentList ('"{0}"' -f $script:FPS.ReportDir) })
     $p.Buttons.Controls.Add($btn)
     $script:UI.Pages['Bench'] = $p.Page; $content.Controls.Add($p.Page)
+
+    # ---------------- Page Reseau
+    $p = New-UIPage 'Reseau (Ethernet / Wi-Fi)' 'Diagnostic local (ping de la passerelle, aucun acces Internet). Hote optionnel : saisissez par exemple l''IP d''un serveur de jeu.'
+    $tb = New-UITextBox
+    $tb.Text = 'Cliquez sur "Analyser le reseau" puis "Test de latence".'
+    $script:UI.NetBox = $tb
+    Set-UIMain $p $tb
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Text = 'Hote (optionnel) :'; $lbl.AutoSize = $true; $lbl.ForeColor = $T.Muted
+    $lbl.Margin = New-Object System.Windows.Forms.Padding(0, 9, 6, 0)
+    $p.Buttons.Controls.Add($lbl)
+    $hostBox = New-Object System.Windows.Forms.TextBox
+    $hostBox.Width = 150; $hostBox.BackColor = $T.Panel; $hostBox.ForeColor = $T.Text; $hostBox.BorderStyle = 'FixedSingle'
+    $hostBox.Margin = New-Object System.Windows.Forms.Padding(0, 7, 12, 0)
+    $script:UI.NetHost = $hostBox
+    $p.Buttons.Controls.Add($hostBox)
+    $btn = New-UIButton 'Analyser le reseau' 170 $true
+    $btn.Add_Click({ Update-UINetwork })
+    $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
+    foreach ($lab in @('Avant', 'Apres')) {
+        $btn = New-UIButton ("Test latence " + $lab.ToUpper()) 190
+        $btn.Tag = $lab
+        $btn.Add_Click({ param($s, $e) Invoke-UINetTest ([string]$s.Tag) })
+        $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
+    }
+    $script:UI.Pages['Network'] = $p.Page; $content.Controls.Add($p.Page)
 
     # ---------------- Page Restauration
     $p = New-UIPage 'Restauration' 'Annule les modifications a partir des sauvegardes (registre, plans d''alimentation, services).'

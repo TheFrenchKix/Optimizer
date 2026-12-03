@@ -67,57 +67,191 @@ $script:CloseableProcesses = @(
 # --------------------------------------------------------------------------
 # Catalogue des optimisations
 # --------------------------------------------------------------------------
+$script:FPSPresets = @('Safe', 'Standard', 'Max')
+
+# Niveaux de preuve (voir "Sources" dans le rapport HTML) :
+#   Documente  : mecanisme documente / recommande par des guides techniques, effet plausible
+#   Peu prouve : aucun benchmark independant concluant trouve ; gain faible ou non demontre
+#   Confort    : hygiene, espace disque, visuel - pas un gain FPS
+#   Experimental : effet non demontre, a tester soi-meme (A/B), desactive par defaut
 $script:FPSCatalog = @(
     # Alimentation
-    @{ Id = 'PowerPlan';    Category = 'Alimentation'; Default = $true;  Function = 'Invoke-OptPowerPlan';
-       Name = 'Plan Ultimate Performance'; Description = 'Cree un plan "FPSBoost Ultimate" (base Ultimate Performance) et l''active. Plan d''origine conserve.' },
-    @{ Id = 'UsbSuspend';   Category = 'Alimentation'; Default = $true;  Function = 'Invoke-OptUsbSuspend';
-       Name = 'USB Selective Suspend : Off'; Description = 'Evite les micro-coupures des peripheriques USB (souris, clavier). Applique au plan FPSBoost.' },
-    @{ Id = 'PcieLsp';      Category = 'Alimentation'; Default = $true;  Function = 'Invoke-OptPcieLsp';
-       Name = 'PCI Express Link State PM : Off'; Description = 'Empeche la mise en veille du lien PCIe (GPU / NVMe). Applique au plan FPSBoost.' },
-    @{ Id = 'PowerThrottle';Category = 'Alimentation'; Default = $true;  Function = 'Invoke-OptPowerThrottle';
-       Name = 'Desactiver Power Throttling'; Description = 'Desactive la limitation de puissance des processus en arriere-plan (stabilite des frametimes).' },
+    @{ Id = 'PowerPlan';    Category = 'Alimentation'; Default = $true;  Evidence = 'Peu prouve'; Presets = @('Safe', 'Standard', 'Max'); Function = 'Invoke-OptPowerPlan';
+       Name = 'Plan Ultimate Performance'; Description = 'Plan "FPSBoost" base sur Ultimate Performance. Gain moyen faible face a Haute performance (pas de test independant concluant) ; peut lisser les 1% lows si le CPU reste en Equilibre. Consommation au repos plus elevee.' },
+    @{ Id = 'UsbSuspend';   Category = 'Alimentation'; Default = $true;  Evidence = 'Documente'; Presets = @('Safe', 'Standard', 'Max'); Function = 'Invoke-OptUsbSuspend';
+       Name = 'USB Selective Suspend : Off'; Description = 'Evite les micro-coupures / reveils de la souris et du clavier. Applique au plan FPSBoost.' },
+    @{ Id = 'PcieLsp';      Category = 'Alimentation'; Default = $true;  Evidence = 'Documente'; Presets = @('Standard', 'Max'); Function = 'Invoke-OptPcieLsp';
+       Name = 'PCI Express Link State PM : Off'; Description = 'Empeche la mise en veille du lien PCIe (GPU / NVMe) ; recommande par les guides de latence (PC-Tuning). Applique au plan FPSBoost.' },
+    @{ Id = 'PowerThrottle';Category = 'Alimentation'; Default = $true;  Evidence = 'Peu prouve'; Presets = @('Standard', 'Max'); Function = 'Invoke-OptPowerThrottle';
+       Name = 'Desactiver Power Throttling'; Description = 'Desactive la limitation de puissance des processus en arriere-plan. Effet FPS non mesure ; augmente la consommation (a eviter sur portable).' },
+    @{ Id = 'FastStartup';  Category = 'Alimentation'; Default = $false; Evidence = 'Documente'; Presets = @('Max'); Function = $null;
+       Name = 'Demarrage rapide : Off (optionnel)'; Description = 'Force un vrai redemarrage a chaque arret (stabilite des pilotes / reglages). Le demarrage mesure peut etre un peu plus long.' },
 
     # Jeu
-    @{ Id = 'GameMode';     Category = 'Jeu'; Default = $true;  Function = 'Invoke-OptGameMode';
-       Name = 'Game Mode : On'; Description = 'Active le mode jeu de Windows (priorise le jeu, limite les mises a jour pilotes en jeu).' },
-    @{ Id = 'GameDvr';      Category = 'Jeu'; Default = $true;  Function = 'Invoke-OptGameDvr';
-       Name = 'Desactiver Game DVR'; Description = 'Supprime l''enregistrement en arriere-plan de Game DVR.' },
-    @{ Id = 'XboxCapture';  Category = 'Jeu'; Default = $true;  Function = 'Invoke-OptXboxCapture';
-       Name = 'Desactiver captures Xbox'; Description = 'Desactive la capture en arriere-plan de la Xbox Game Bar et l''ouverture par manette.' },
-    @{ Id = 'Mmcss';        Category = 'Jeu'; Default = $true;  Function = 'Invoke-OptMmcss';
-       Name = 'MMCSS (profil Games)'; Description = 'SystemResponsiveness 10 ; tache "Games" : GPU Priority 8, Priority 6, categorie High.' },
-    @{ Id = 'PrioritySep';  Category = 'Jeu'; Default = $true;  Function = 'Invoke-OptPrioritySeparation';
-       Name = 'Priorite au premier plan'; Description = 'Win32PrioritySeparation = 0x26 (quantum court, boost 3:1 du processus au premier plan).' },
-    @{ Id = 'MpoOff';       Category = 'Jeu'; Default = $false; Function = 'Invoke-OptMpoOff';
-       Name = 'Desactiver MPO (optionnel)'; Description = 'A n''activer qu''en cas de scintillement / ecran noir / saccades. Redemarrage requis.' },
-    @{ Id = 'CloseProcs';   Category = 'Jeu'; Default = $false; Function = 'Invoke-OptCloseProcesses';
+    @{ Id = 'GameMode';     Category = 'Jeu'; Default = $true;  Evidence = 'Peu prouve'; Presets = @('Safe', 'Standard', 'Max'); Function = $null;
+       Name = 'Game Mode : On'; Description = 'Mode jeu de Windows. Tests communautaires : effet quasi nul sur les FPS moyens ; limite les mises a jour pilotes et taches de fond en jeu.' },
+    @{ Id = 'GameDvr';      Category = 'Jeu'; Default = $true;  Evidence = 'Documente'; Presets = @('Safe', 'Standard', 'Max'); Function = $null;
+       Name = 'Desactiver Game DVR'; Description = 'Supprime l''enregistrement en arriere-plan de Game DVR (cout CPU/GPU/disque).' },
+    @{ Id = 'XboxCapture';  Category = 'Jeu'; Default = $true;  Evidence = 'Documente'; Presets = @('Safe', 'Standard', 'Max'); Function = $null;
+       Name = 'Desactiver captures Xbox'; Description = 'Desactive la capture en arriere-plan de la Xbox Game Bar et son ouverture par la manette. Les enregistrements manuels restent possibles apres reactivation.' },
+    @{ Id = 'Mmcss';        Category = 'Jeu'; Default = $false; Evidence = 'Experimental'; Presets = @('Max'); Function = $null;
+       Name = 'MMCSS SystemResponsiveness = 10'; Description = 'Valeur valide documentee par Microsoft (10 % reserve aux taches de fond). Aucun gain FPS demontre. Les cles Tasks\Games (GPU Priority, SFIO, Priority...) ne sont PAS modifiees : Microsoft les indique inutilisees.' },
+    @{ Id = 'PrioritySep';  Category = 'Jeu'; Default = $false; Evidence = 'Experimental'; Presets = @('Max'); Function = $null;
+       Name = 'Win32PrioritySeparation = 0x26'; Description = 'Aucun benchmark controle trouve ; sur Windows client la valeur par defaut est deja proche (quantum court, boost 3:1) donc effet probablement nul. A tester en A/B.' },
+    @{ Id = 'MpoOff';       Category = 'Jeu'; Default = $false; Evidence = 'Experimental'; Presets = @(); Function = 'Invoke-OptMpoOff';
+       Name = 'Desactiver MPO (si probleme)'; Description = 'A n''activer qu''en cas de scintillement / ecran noir / saccades (probleme connu de certains pilotes). Redemarrage requis.' },
+    @{ Id = 'CloseProcs';   Category = 'Jeu'; Default = $false; Evidence = 'Confort'; Presets = @('Max'); Function = 'Invoke-OptCloseProcesses';
        Name = 'Fermer processus inutiles (session)'; Description = 'Ferme Teams, OneDrive, Widgets, etc. Non persistant : reviennent au prochain demarrage.' },
 
     # Visuel
-    @{ Id = 'Animations';   Category = 'Visuel'; Default = $true;  Function = 'Invoke-OptAnimations';
-       Name = 'Desactiver animations Windows'; Description = 'Animations de fenetres, barre des taches et zone client.' },
-    @{ Id = 'Transparency'; Category = 'Visuel'; Default = $true;  Function = 'Invoke-OptTransparency';
-       Name = 'Desactiver transparence'; Description = 'Supprime les effets de transparence (Mica / acrylique).' },
+    @{ Id = 'Animations';   Category = 'Visuel'; Default = $true;  Evidence = 'Confort'; Presets = @('Standard', 'Max'); Function = 'Invoke-OptAnimations';
+       Name = 'Desactiver animations Windows'; Description = 'Animations de fenetres, barre des taches et zone client (interface plus reactive, pas de gain FPS).' },
+    @{ Id = 'Transparency'; Category = 'Visuel'; Default = $true;  Evidence = 'Confort'; Presets = @('Standard', 'Max'); Function = $null;
+       Name = 'Desactiver transparence'; Description = 'Supprime les effets de transparence (leger gain GPU sur iGPU).' },
 
     # Nettoyage
-    @{ Id = 'CleanTemp';    Category = 'Nettoyage'; Default = $true;  Function = 'Invoke-OptCleanTemp';
+    @{ Id = 'CleanTemp';    Category = 'Nettoyage'; Default = $true;  Evidence = 'Confort'; Presets = @('Safe', 'Standard', 'Max'); Function = 'Invoke-OptCleanTemp';
        Name = 'Nettoyer TEMP'; Description = 'Fichiers temporaires utilisateur et Windows (suppression definitive, fichiers en cours d''usage ignores).' },
-    @{ Id = 'CleanWU';      Category = 'Nettoyage'; Default = $true;  Function = 'Invoke-OptCleanWuCache';
+    @{ Id = 'CleanWU';      Category = 'Nettoyage'; Default = $true;  Evidence = 'Confort'; Presets = @('Standard', 'Max'); Function = 'Invoke-OptCleanWuCache';
        Name = 'Nettoyer cache Windows Update'; Description = 'Vide SoftwareDistribution\Download (le service est relance ensuite). Ignore si redemarrage en attente.' },
-    @{ Id = 'CleanPrefetch';Category = 'Nettoyage'; Default = $false; Function = 'Invoke-OptCleanPrefetch';
-       Name = 'Nettoyer Prefetch'; Description = 'Benefice discute : Windows reconstruit le Prefetch (lancements legerement plus lents au debut).' },
-    @{ Id = 'CleanShader';  Category = 'Nettoyage'; Default = $false; Function = 'Invoke-OptCleanShaderCache';
+    @{ Id = 'CleanPrefetch';Category = 'Nettoyage'; Default = $false; Evidence = 'Experimental'; Presets = @('Max'); Function = 'Invoke-OptCleanPrefetch';
+       Name = 'Nettoyer Prefetch'; Description = 'Benefice discute : Windows reconstruit le Prefetch (lancements un peu plus lents au debut). Utile surtout pour liberer quelques Mo.' },
+    @{ Id = 'CleanShader';  Category = 'Nettoyage'; Default = $false; Evidence = 'Experimental'; Presets = @('Max'); Function = 'Invoke-OptCleanShaderCache';
        Name = 'Nettoyer cache shaders DirectX'; Description = 'Utile apres changement de pilote ; provoque une recompilation (saccades) au prochain lancement des jeux.' },
-    @{ Id = 'StorageSense'; Category = 'Nettoyage'; Default = $true;  Function = 'Invoke-OptStorageSense';
-       Name = 'Storage Sense'; Description = 'Active Storage Sense (nettoyage automatique des temporaires quand l''espace est faible).' },
+    @{ Id = 'StorageSense'; Category = 'Nettoyage'; Default = $true;  Evidence = 'Confort'; Presets = @('Standard', 'Max'); Function = $null;
+       Name = 'Storage Sense'; Description = 'Nettoyage automatique des temporaires quand l''espace disque est faible.' },
 
     # Services
-    @{ Id = 'Services';     Category = 'Services'; Default = $true;  Function = 'Invoke-OptServices';
-       Name = 'Services non critiques -> Manuel'; Description = 'DiagTrack, MapsBroker, Fax, RetailDemo, WMPNetworkSvc, SysMain (SSD). Jamais Defender / Update / services critiques.' }
+    @{ Id = 'Services';     Category = 'Services'; Default = $true;  Evidence = 'Peu prouve'; Presets = @('Standard', 'Max'); Function = 'Invoke-OptServices';
+       Name = 'Services non critiques -> Manuel'; Description = 'DiagTrack, MapsBroker, Fax, RetailDemo, WMPNetworkSvc, SysMain (uniquement si AUCUN disque dur mecanique n''est present). Jamais Defender / Update / services critiques.' }
 )
 
 function Get-FPSCatalog { return $script:FPSCatalog }
+
+function Get-FPSPresetIds {
+    <# Ids des optimisations d'un preset (Safe < Standard < Max). #>
+    param([ValidateSet('Safe', 'Standard', 'Max')][string]$Preset)
+    return @($script:FPSCatalog | Where-Object { $_.Presets -contains $Preset } | ForEach-Object { $_.Id })
+}
+
+# Optimisations 100 % registre : table declarative (utilisee pour appliquer ET auditer).
+$script:RegTweaks = @{
+    PowerThrottle = @(
+        @{ P = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'; N = 'PowerThrottlingOff'; V = 1; K = 'DWord'; R = 'Power Throttling desactive' }
+    )
+    FastStartup = @(
+        @{ P = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'; N = 'HiberbootEnabled'; V = 0; K = 'DWord'; R = 'Demarrage rapide desactive' }
+    )
+    GameMode = @(
+        @{ P = 'HKCU:\Software\Microsoft\GameBar'; N = 'AutoGameModeEnabled'; V = 1; K = 'DWord'; R = 'Game Mode actif' },
+        @{ P = 'HKCU:\Software\Microsoft\GameBar'; N = 'AllowAutoGameMode'; V = 1; K = 'DWord'; R = 'Game Mode autorise' }
+    )
+    GameDvr = @(
+        @{ P = 'HKCU:\System\GameConfigStore'; N = 'GameDVR_Enabled'; V = 0; K = 'DWord'; R = 'Game DVR desactive' },
+        @{ P = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR'; N = 'AppCaptureEnabled'; V = 0; K = 'DWord'; R = 'Capture d''application desactivee' }
+    )
+    XboxCapture = @(
+        @{ P = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR'; N = 'HistoricalCaptureEnabled'; V = 0; K = 'DWord'; R = 'Enregistrement en arriere-plan desactive' },
+        @{ P = 'HKCU:\Software\Microsoft\GameBar'; N = 'UseNexusForGameBarEnabled'; V = 0; K = 'DWord'; R = 'Ouverture Game Bar par manette desactivee' },
+        @{ P = 'HKCU:\Software\Microsoft\GameBar'; N = 'ShowStartupPanel'; V = 0; K = 'DWord'; R = 'Panneau de demarrage Game Bar desactive' }
+    )
+    Mmcss = @(
+        @{ P = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'; N = 'SystemResponsiveness'; V = 10; K = 'DWord'; R = 'MMCSS : 10 % reserve aux taches de fond (valeur documentee)' }
+    )
+    PrioritySep = @(
+        @{ P = 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl'; N = 'Win32PrioritySeparation'; V = 38; K = 'DWord'; R = 'Priorite premier plan (0x26)' }
+    )
+    MpoOff = @(
+        @{ P = 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm'; N = 'OverlayTestMode'; V = 5; K = 'DWord'; R = 'MPO desactive (optionnel)' }
+    )
+    Animations = @(
+        @{ P = 'HKCU:\Control Panel\Desktop\WindowMetrics'; N = 'MinAnimate'; V = '0'; K = 'String'; R = 'Animation reduction/agrandissement desactivee' },
+        @{ P = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'; N = 'TaskbarAnimations'; V = 0; K = 'DWord'; R = 'Animations de la barre des taches desactivees' }
+    )
+    Transparency = @(
+        @{ P = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize'; N = 'EnableTransparency'; V = 0; K = 'DWord'; R = 'Transparence desactivee' }
+    )
+    StorageSense = @(
+        @{ P = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'; N = '01'; V = 1; K = 'DWord'; R = 'Storage Sense actif' },
+        @{ P = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'; N = '04'; V = 1; K = 'DWord'; R = 'Suppression des fichiers temporaires inutilises' },
+        @{ P = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'; N = '2048'; V = 0; K = 'DWord'; R = 'Execution quand l''espace disque est faible' }
+    )
+}
+
+function Invoke-FPSRegGroup {
+    param([Parameter(Mandatory)][string]$Id)
+    foreach ($t in $script:RegTweaks[$Id]) {
+        Set-RegTracked -Path $t.P -Name $t.N -Value $t.V -Kind $t.K -Reason $t.R
+    }
+}
+
+function Get-FPSTweakStatus {
+    <#
+    .SYNOPSIS Audit (lecture seule) : 'Applique', 'Partiel', 'Non applique' ou 'N/A'.
+    #>
+    param([Parameter(Mandatory)][string]$Id)
+
+    if ($script:RegTweaks.ContainsKey($Id)) {
+        $ok = 0; $total = 0
+        foreach ($t in $script:RegTweaks[$Id]) {
+            $total++
+            $s = Get-RegState -Path $t.P -Name $t.N
+            if ($s.ValueExisted -and ("$($s.Value)" -eq "$($t.V)")) { $ok++ }
+        }
+        if ($Id -eq 'Animations' -and $ok -eq $total) {
+            $cur = 0
+            if ([FPSNative.Win32]::SpiGet(0x1042, 0, [ref]$cur, 0) -and $cur -ne 0) { $ok-- }
+        }
+        if ($ok -eq $total) { return 'Applique' }
+        if ($ok -eq 0) { return 'Non applique' }
+        return 'Partiel'
+    }
+
+    switch ($Id) {
+        'PowerPlan' {
+            $active = Get-FPSPowerPlans | Where-Object { $_.Active } | Select-Object -First 1
+            if ($active -and $active.Name -like 'FPSBoost*') { return 'Applique' }
+            return 'Non applique'
+        }
+        'Services' {
+            foreach ($c in $script:ServiceCandidates) {
+                $svc = Get-CimInstance Win32_Service -Filter ("Name='{0}'" -f $c.Name) -ErrorAction SilentlyContinue
+                if ($svc -and $svc.StartMode -eq 'Auto' -and -not $c.SsdOnly) { return 'Non applique' }
+            }
+            return 'Applique'
+        }
+        default { if (Get-Command 'Get-FPSNetTweakStatus' -ErrorAction SilentlyContinue) { return (Get-FPSNetTweakStatus -Id $Id) }; return 'N/A' }
+    }
+}
+
+function Get-FPSAudit {
+    <# Etat actuel de chaque optimisation du catalogue (lecture seule). #>
+    $rows = @()
+    foreach ($o in $script:FPSCatalog) {
+        $rows += [pscustomobject]@{ Id = $o.Id; Name = $o.Name; Category = $o.Category; Evidence = $o.Evidence; Status = (Get-FPSTweakStatus -Id $o.Id) }
+    }
+    return $rows
+}
+
+function Invoke-FPSGpuPreference {
+    <#
+    .SYNOPSIS Parametre "Graphiques" de Windows : force le GPU hautes performances
+              pour un executable (utile avec iGPU + GPU dedie). Reversible.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$ExePath,
+        [ValidateSet(1, 2)][int]$Preference = 2
+    )
+    Assert-Admin
+    if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf) -or [IO.Path]::GetExtension($ExePath) -ne '.exe') {
+        throw "Executable invalide : $ExePath"
+    }
+    New-FPSSession
+    Set-RegTracked -Path 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -Name $ExePath -Value ("GpuPreference={0};" -f $Preference) -Kind String -Reason 'GPU hautes performances pour ce jeu (Parametres > Graphiques)'
+    Save-FPSManifest
+    return $script:FPS.Session
+}
+
 
 # --------------------------------------------------------------------------
 # Point de restauration et sauvegarde des plans d'alimentation
@@ -279,46 +413,24 @@ function Invoke-OptPcieLsp {
 
 function Invoke-OptPowerThrottle {
     if (Test-FPSIsLaptop) { Write-FPSLog 'WARN' 'Portable detecte : la desactivation du Power Throttling augmente la consommation sur batterie.' }
-    Set-RegTracked -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling' -Name 'PowerThrottlingOff' -Value 1 -Kind DWord -Reason 'Power Throttling desactive'
 }
 
 # --------------------------------------------------------------------------
 # Optimisations : jeu
 # --------------------------------------------------------------------------
 
-function Invoke-OptGameMode {
-    Set-RegTracked -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AutoGameModeEnabled' -Value 1 -Kind DWord -Reason 'Game Mode actif'
-    Set-RegTracked -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'AllowAutoGameMode' -Value 1 -Kind DWord -Reason 'Game Mode autorise'
-}
 
-function Invoke-OptGameDvr {
-    Set-RegTracked -Path 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled' -Value 0 -Kind DWord -Reason 'Game DVR desactive'
-    Set-RegTracked -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled' -Value 0 -Kind DWord -Reason 'Capture d''application desactivee'
-}
 
-function Invoke-OptXboxCapture {
-    Set-RegTracked -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'HistoricalCaptureEnabled' -Value 0 -Kind DWord -Reason 'Enregistrement en arriere-plan desactive'
-    Set-RegTracked -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'UseNexusForGameBarEnabled' -Value 0 -Kind DWord -Reason 'Ouverture Game Bar par manette desactivee'
-    Set-RegTracked -Path 'HKCU:\Software\Microsoft\GameBar' -Name 'ShowStartupPanel' -Value 0 -Kind DWord -Reason 'Panneau de demarrage Game Bar desactive'
-}
 
-function Invoke-OptMmcss {
-    $base = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
-    $games = $base + '\Tasks\Games'
-    Set-RegTracked -Path $base  -Name 'SystemResponsiveness' -Value 10 -Kind DWord -Reason 'MMCSS : 10 % reserve aux taches de fond'
-    Set-RegTracked -Path $games -Name 'GPU Priority'         -Value 8  -Kind DWord -Reason 'MMCSS Games : priorite GPU'
-    Set-RegTracked -Path $games -Name 'Priority'             -Value 6  -Kind DWord -Reason 'MMCSS Games : priorite CPU'
-    Set-RegTracked -Path $games -Name 'Scheduling Category'  -Value 'High' -Kind String -Reason 'MMCSS Games : categorie High'
-    Set-RegTracked -Path $games -Name 'SFIO Priority'        -Value 'High' -Kind String -Reason 'MMCSS Games : priorite E/S'
-}
 
-function Invoke-OptPrioritySeparation {
-    Set-RegTracked -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' -Name 'Win32PrioritySeparation' -Value 38 -Kind DWord -Reason 'Priorite premier plan (0x26)'
-}
+
+
+
+
+
 
 function Invoke-OptMpoOff {
     Write-FPSLog 'WARN' 'MPO desactive sur demande explicite : un redemarrage est necessaire.'
-    Set-RegTracked -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' -Name 'OverlayTestMode' -Value 5 -Kind DWord -Reason 'MPO desactive (optionnel)'
 }
 
 function Invoke-OptCloseProcesses {
@@ -344,9 +456,7 @@ function Invoke-OptCloseProcesses {
 # --------------------------------------------------------------------------
 
 function Invoke-OptAnimations {
-    Set-RegTracked -Path 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name 'MinAnimate' -Value '0' -Kind String -Reason 'Animation reduction/agrandissement desactivee'
-    Set-RegTracked -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarAnimations' -Value 0 -Kind DWord -Reason 'Animations de la barre des taches desactivees'
-
+    # (cles registre : voir $script:RegTweaks['Animations'])
     # SPI_GETCLIENTAREAANIMATION (0x1042) / SPI_SETCLIENTAREAANIMATION (0x1043) : API Win32 documentee.
     $current = 0
     if (-not [FPSNative.Win32]::SpiGet(0x1042, 0, [ref]$current, 0)) {
@@ -362,9 +472,7 @@ function Invoke-OptAnimations {
     else { Write-FPSLog 'WARN' 'SystemParametersInfo a echoue pour les animations.' }
 }
 
-function Invoke-OptTransparency {
-    Set-RegTracked -Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'EnableTransparency' -Value 0 -Kind DWord -Reason 'Transparence desactivee'
-}
+
 
 # --------------------------------------------------------------------------
 # Optimisations : nettoyage (suppressions definitives)
@@ -449,12 +557,7 @@ function Invoke-OptCleanWuCache {
     }
 }
 
-function Invoke-OptStorageSense {
-    $p = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
-    Set-RegTracked -Path $p -Name '01'   -Value 1 -Kind DWord -Reason 'Storage Sense actif'
-    Set-RegTracked -Path $p -Name '04'   -Value 1 -Kind DWord -Reason 'Suppression des fichiers temporaires inutilises'
-    Set-RegTracked -Path $p -Name '2048' -Value 0 -Kind DWord -Reason 'Execution quand l''espace disque est faible'
-}
+
 
 # --------------------------------------------------------------------------
 # Optimisations : services
@@ -462,10 +565,14 @@ function Invoke-OptStorageSense {
 
 function Invoke-OptServices {
     $driveType = Get-FPSSystemDriveType
+    $hasHdd = [bool](@(Get-FPSDiskInfo) | Where-Object { $_.MediaType -eq 'HDD' })
     foreach ($c in $script:ServiceCandidates) {
         $name = $c.Name
         if ($script:ProtectedServices -contains $name) { Write-FPSLog 'ERROR' ("Service protege refuse : {0}" -f $name); continue }
-        if ($c.SsdOnly -and $driveType -ne 'SSD') { Write-FPSLog 'INFO' ("{0} conserve (lecteur systeme : {1})." -f $name, $driveType); continue }
+        if ($c.SsdOnly -and ($driveType -ne 'SSD' -or $hasHdd)) {
+            Write-FPSLog 'INFO' ("{0} conserve (lecteur systeme : {1} ; disque dur mecanique present : {2}) - Superfetch aide encore les HDD." -f $name, $driveType, $hasHdd)
+            continue
+        }
 
         $svc = Get-CimInstance Win32_Service -Filter ("Name='{0}'" -f $name) -ErrorAction SilentlyContinue
         if (-not $svc) { Write-FPSLog 'INFO' ("Service {0} absent." -f $name); continue }
@@ -489,6 +596,13 @@ function Invoke-OptServices {
 # --------------------------------------------------------------------------
 # Moteur
 # --------------------------------------------------------------------------
+
+function Invoke-FPSOption {
+    <# Applique une entree du catalogue : groupe registre (declaratif) puis fonction dediee. #>
+    param([Parameter(Mandatory)]$Option)
+    if ($script:RegTweaks.ContainsKey($Option.Id)) { Invoke-FPSRegGroup -Id $Option.Id }
+    if ($Option.Function) { & $Option.Function }
+}
 
 function Invoke-FPSOptimization {
     <#
@@ -525,8 +639,7 @@ function Invoke-FPSOptimization {
     foreach ($opt in $selected) {
         $i++
         Write-FPSLog 'INFO' ("[{0}/{1}] {2}" -f $i, $selected.Count, $opt.Name)
-        $fn = $opt.Function
-        $action = { & $fn }.GetNewClosure()
+        $action = { Invoke-FPSOption -Option $opt }
         if (Invoke-FPSStep -Name $opt.Name -Action $action) { $ok++ } else { $ko++ }
         Invoke-FPSPump
     }

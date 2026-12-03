@@ -79,6 +79,15 @@ function Get-FPSBootDuration {
     return $null
 }
 
+function Get-FPSStdDev {
+    param([double[]]$Values)
+    if (-not $Values -or $Values.Count -lt 2) { return 0 }
+    $avg = ($Values | Measure-Object -Average).Average
+    $sum = 0.0
+    foreach ($v in $Values) { $sum += [math]::Pow($v - $avg, 2) }
+    return [math]::Round([math]::Sqrt($sum / ($Values.Count - 1)), 2)
+}
+
 function Get-FPSSnapshot {
     <#
     .SYNOPSIS Mesure l'etat du systeme (moyenne de plusieurs echantillons).
@@ -108,6 +117,8 @@ function Get-FPSSnapshot {
         Label          = $Label
         Timestamp      = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
         CpuPercent     = $(if ($cpu.Count) { [math]::Round(($cpu | Measure-Object -Average).Average, 1) } else { $null })
+        CpuStdDev      = (Get-FPSStdDev $cpu)
+        GpuStdDev      = (Get-FPSStdDev $gpu)
         RamUsedGB      = [math]::Round($usedGB, 2)
         RamTotalGB     = [math]::Round($totalGB, 2)
         RamPercent     = [math]::Round(($usedGB / $totalGB) * 100, 1)
@@ -183,10 +194,10 @@ function New-FPSComparisonRows {
     param($Before, $After)
 
     $defs = @(
-        @{ L = 'Utilisation CPU (%)';        P = 'CpuPercent' },
+        @{ L = 'Utilisation CPU (%)';        P = 'CpuPercent'; S = 'CpuStdDev' },
         @{ L = 'RAM utilisee (Go)';          P = 'RamUsedGB' },
         @{ L = 'RAM utilisee (%)';           P = 'RamPercent' },
-        @{ L = 'Utilisation GPU 3D (%)';     P = 'GpuPercent' },
+        @{ L = 'Utilisation GPU 3D (%)';     P = 'GpuPercent'; S = 'GpuStdDev' },
         @{ L = 'Temperature GPU (C)';        P = 'GpuTempC' },
         @{ L = 'Temperature CPU (C)';        P = 'CpuTempC' },
         @{ L = 'Nombre de processus';        P = 'ProcessCount' },
@@ -201,12 +212,17 @@ function New-FPSComparisonRows {
         if ($null -ne $b -and $null -ne $a) {
             $delta = [math]::Round(([double]$a - [double]$b), 2)
             if ($delta -lt 0) { $cls = 'good' } elseif ($delta -gt 0) { $cls = 'bad' }
+            # Difference inferieure au bruit de mesure (ecart-type des echantillons) : non significative.
+            if ($d.S -and $Before -and $After) {
+                $noise = [math]::Max([double]$Before.($d.S), [double]$After.($d.S))
+                if ([math]::Abs($delta) -le $noise) { $cls = 'noise' }
+            }
         }
         $rows += [pscustomobject]@{
             Metric = $d.L
             Before = $(if ($null -eq $b) { 'n/d' } else { $b })
             After  = $(if ($null -eq $a) { 'n/d' } else { $a })
-            Delta  = $(if ($null -eq $delta) { 'n/d' } else { ('{0:+0.##;-0.##;0}' -f $delta) })
+            Delta  = $(if ($null -eq $delta) { 'n/d' } else { ('{0:+0.##;-0.##;0}' -f $delta) + $(if ($cls -eq 'noise') { ' (dans le bruit de mesure)' } else { '' }) })
             Class  = $cls
         }
     }
@@ -243,6 +259,9 @@ th{background:#23243a;text-align:left;padding:8px 12px;font-weight:600}
 td{padding:7px 12px;border-top:1px solid #272941;vertical-align:top;font-size:14px}
 tr.good td.delta{color:#3ddc84;font-weight:600}
 tr.bad td.delta{color:#ff6b6b;font-weight:600}
+tr.noise td.delta{color:#8a8da6;font-style:italic}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#23243a}
+.tag.Documente{color:#3ddc84}.tag.Peu{color:#ffb020}.tag.Experimental{color:#ff6b6b}.tag.Confort{color:#8a8da6}
 .card{background:#1b1c28;border:1px solid #2c2e40;border-radius:8px;padding:14px 18px;margin:10px 0}
 .note{border-left:4px solid #ffb020;background:#2a2417;padding:10px 14px;border-radius:4px;margin:12px 0}
 code{background:#23243a;padding:1px 5px;border-radius:3px}
@@ -324,6 +343,38 @@ code{background:#23243a;padding:1px 5px;border-radius:3px}
             [void]$sb.AppendLine('<p class="muted">Aucun GPU NVIDIA detecte.</p>')
         }
     }
+
+    if ($Analysis) {
+        [void]$sb.AppendLine('<h2>Conseils BIOS / materiel (lecture seule)</h2>')
+        [void]$sb.AppendLine((ConvertTo-FPSHtmlTable -Rows $Analysis.BiosAdvice -Columns @('Topic', 'State', 'Advice', 'Evidence') -Headers @{ Topic = 'Sujet'; State = 'Etat detecte'; Advice = 'Conseil'; Evidence = 'Preuves / sources' }))
+
+        [void]$sb.AppendLine('<h2>Mode MSI des GPU et cartes reseau (lecture seule)</h2>')
+        [void]$sb.AppendLine((ConvertTo-FPSHtmlTable -Rows $Analysis.MsiAudit -Columns @('Device', 'Class', 'Msi') -Headers @{ Device = 'Peripherique'; Class = 'Classe'; Msi = 'Etat MSI' }))
+
+        [void]$sb.AppendLine('<h2>Alimentation</h2>')
+        [void]$sb.AppendLine('<div class="card">Plan actif : <strong>' + (ConvertTo-FPSHtml $Analysis.PowerInfo.ActivePlan) + '</strong> - Demarrage rapide : ' + (ConvertTo-FPSHtml $Analysis.PowerInfo.FastStartup) + '</div>')
+    }
+
+    if ($Analysis -and $Analysis.Network -and (Get-Command 'New-FPSNetworkReportHtml' -ErrorAction SilentlyContinue)) {
+        [void]$sb.AppendLine((New-FPSNetworkReportHtml -Network $Analysis.Network -Before $script:FPS.NetResults['Avant'] -After $script:FPS.NetResults['Apres']))
+    }
+
+    [void]$sb.AppendLine('<h2>Etat et niveau de preuve des optimisations</h2>')
+    try {
+        $audit = @(Get-FPSAudit)
+        [void]$sb.AppendLine((ConvertTo-FPSHtmlTable -Rows $audit -Columns @('Category', 'Name', 'Evidence', 'Status') -Headers @{ Category = 'Categorie'; Name = 'Optimisation'; Evidence = 'Preuve'; Status = 'Etat actuel' }))
+    } catch { }
+    [void]$sb.AppendLine('<div class="note"><strong>Lire les niveaux de preuve :</strong> <em>Documente</em> = mecanisme etabli ; <em>Peu prouve</em> = aucun benchmark independant concluant trouve (gain faible ou non demontre) ; <em>Confort</em> = hygiene / visuel, pas un gain FPS ; <em>Experimental</em> = a tester soi-meme en A/B. Pour mesurer reellement l''effet sur un jeu, comparez FPS moyens, 1% lows et frametimes avec un outil de capture (FrameView, PresentMon, CapFrameX) en changeant UN reglage a la fois : le benchmark de ce rapport ne mesure que l''etat du systeme au repos.</div>')
+
+    [void]$sb.AppendLine('<h2>Sources de la recherche</h2><div class="card"><ul>' +
+        '<li>Microsoft Learn - Multimedia Class Scheduler Service (SystemResponsiveness, Tasks\Games : GPU Priority / SFIO Priority non utilises)</li>' +
+        '<li>djdallmann/GamingPCSetup - mesures xperf/ETW : NetworkThrottlingIndex augmente la latence DPC NDIS ; aucune activite observee sur la tache MMCSS Games</li>' +
+        '<li>valleyofdoom/PC-Tuning - guide benchmark-first (ASPM/power-saving, SysMain sans HDD, avertissements VBS/C-states/MSI)</li>' +
+        '<li>Tom''s Hardware (VBS/HVCI, 15 jeux RTX 4090 : jusqu''a -10 %) ; PCWorld (< 6 %)</li>' +
+        '<li>TechPowerUp - NVIDIA Resizable BAR, 22 jeux : +2 a 4 % en moyenne, gains et regressions selon les jeux</li>' +
+        '<li>Babeltech / Tom''s Hardware / OC3D - HAGS : effet faible et inconstant</li>' +
+        '<li>Atlas, WinUtil, Sophia Script, Optimizer (Hellzerg) : comparaison des fonctionnalites et des limites de reversibilite</li>' +
+        '</ul></div>')
 
     [void]$sb.AppendLine('<h2>Garanties</h2><div class="card">Windows Defender, Windows Update, BCDEdit et les timers (HPET/TSC) ne sont jamais modifies. Chaque modification de registre / alimentation / service est sauvegardee dans <code>Backup\</code> et annulable avec <code>Restore.ps1</code>. Les nettoyages de fichiers (TEMP, Prefetch, caches) sont des suppressions definitives, non restaurables par nature.</div>')
     [void]$sb.AppendLine('</body></html>')
