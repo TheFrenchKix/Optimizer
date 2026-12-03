@@ -143,6 +143,12 @@ function Restore-FPSSession {
         if ($step) { $okCount++ } else { $koCount++ }
     }
 
+    # Phase 7 : fichiers de jeux (autoexec.cfg)
+    foreach ($e in @($entries | Where-Object { $_.Type -eq 'GameFile' })) {
+        $step = Invoke-FPSStep -Name ("Fichier de jeu " + $e.Path) -Action { Restore-FPSGameFileEntry -Entry $e }
+        if ($step) { $okCount++ } else { $koCount++ }
+    }
+
     # Informations : elements non restaurables par nature
     foreach ($e in @($entries | Where-Object { $_.Type -eq 'Cleanup' })) {
         Write-FPSLog 'INFO' ("Non restaurable (suppression definitive) : {0} - {1} liberes" -f $e.Label, $e.Freed)
@@ -196,6 +202,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     $here = Split-Path -Parent $MyInvocation.MyCommand.Path
     if (-not (Get-Command 'Write-FPSLog' -ErrorAction SilentlyContinue)) { . (Join-Path $here 'Utils.ps1') }
     if (-not (Get-Command 'Restore-FPSNetEntry' -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $here 'Network.ps1'))) { . (Join-Path $here 'Network.ps1') }
+    if (-not (Get-Command 'Restore-FPSGameFileEntry' -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $here 'Games.ps1'))) { . (Join-Path $here 'Games.ps1') }
     Initialize-FPSContext -Root $here
 
     try {

@@ -183,6 +183,7 @@ function Show-UIPage {
         $script:UI.NavMap[$k].ForeColor = $(if ($k -eq $Name) { $script:Theme.Accent } else { $script:Theme.Text })
     }
     if ($Name -eq 'Restore') { Update-UIRestoreList }
+    if ($Name -eq 'Games' -and $script:UI.GameList.Items.Count -eq 0) { Update-UIGames }
 }
 
 # --------------------------------------------------------------------------
@@ -456,6 +457,116 @@ function Invoke-UINetTest {
     }
 }
 
+function Update-UIGames {
+    Invoke-UIAction 'Detection des jeux...' {
+        $installs = Get-FPSGameInstalls -Refresh
+        $lv = $script:UI.GameList
+        $lv.BeginUpdate()
+        $lv.Items.Clear()
+        foreach ($g in (Get-FPSGameCatalog)) {
+            $inst = $installs[$g.Id]
+            $item = New-Object System.Windows.Forms.ListViewItem($g.Name)
+            if ($inst.Installed) {
+                $st = Get-FPSGameStatus -Game $g -Install $inst
+                [void]$item.SubItems.Add('Oui')
+                [void]$item.SubItems.Add($st.Gpu)
+                [void]$item.SubItems.Add($st.Config)
+                $item.Checked = $true
+            }
+            else {
+                [void]$item.SubItems.Add('Non detecte')
+                [void]$item.SubItems.Add('-')
+                [void]$item.SubItems.Add('-')
+                $item.ForeColor = $script:Theme.Muted
+            }
+            $item.Tag = $g.Id
+            [void]$lv.Items.Add($item)
+        }
+        $lv.EndUpdate()
+        if ($lv.Items.Count -gt 0) { $lv.Items[0].Selected = $true }
+    }
+}
+
+function Show-UIGameDetail {
+    $lv = $script:UI.GameList
+    $dv = $script:UI.GameDetail
+    $dv.BeginUpdate()
+    $dv.Items.Clear()
+    $dv.Groups.Clear()
+    if ($lv.SelectedItems.Count -gt 0) {
+        $g = Get-FPSGameById -Id ([string]$lv.SelectedItems[0].Tag)
+        if ($g) {
+            $script:UI.GameDetailTitle.Text = ('{0} - {1}' -f $g.Name, $g.Genre)
+            foreach ($r in (Get-FPSGameDetailRows -Game $g)) {
+                $grp = $null
+                foreach ($x in $dv.Groups) { if ($x.Name -eq $r.Group) { $grp = $x } }
+                if (-not $grp) { $grp = New-Object System.Windows.Forms.ListViewGroup($r.Group, $r.Group); [void]$dv.Groups.Add($grp) }
+                $item = New-Object System.Windows.Forms.ListViewItem($r.Name)
+                [void]$item.SubItems.Add($r.Value)
+                [void]$item.SubItems.Add($r.Source)
+                [void]$item.SubItems.Add($r.Why)
+                $item.Group = $grp
+                if ($r.Group -eq 'Attention') { $item.ForeColor = $script:Theme.Danger }
+                elseif ($r.Source -eq 'Communaute') { $item.ForeColor = $script:Theme.Muted }
+                [void]$dv.Items.Add($item)
+            }
+        }
+    }
+    $dv.EndUpdate()
+}
+
+function Get-UICheckedGameIds {
+    $ids = @()
+    foreach ($it in $script:UI.GameList.CheckedItems) {
+        $inst = $script:FPSGameInstalls[[string]$it.Tag]
+        if ($inst -and $inst.Installed) { $ids += [string]$it.Tag }
+    }
+    return $ids
+}
+
+function Invoke-UIGamesApply {
+    param([bool]$DryRun)
+
+    $ids = @(Get-UICheckedGameIds)
+    if ($ids.Count -eq 0) {
+        [void][System.Windows.Forms.MessageBox]::Show('Cochez au moins un jeu detecte.', 'FPSBoost Ultimate', 'OK', 'Information'); return
+    }
+    $gpu = $script:UI.ChkGpu.Checked; $fso = $script:UI.ChkFso.Checked
+    $cfg = $script:UI.ChkCfg.Checked; $cache = $script:UI.ChkCache.Checked
+    if (-not ($gpu -or $fso -or $cfg -or $cache)) {
+        [void][System.Windows.Forms.MessageBox]::Show('Cochez au moins une action.', 'FPSBoost Ultimate', 'OK', 'Information'); return
+    }
+    if (-not $DryRun) {
+        if (-not (Test-IsAdmin)) {
+            [void][System.Windows.Forms.MessageBox]::Show('Les privileges administrateur sont requis. Relancez FPSBoost.ps1 en administrateur.', 'FPSBoost Ultimate', 'OK', 'Warning'); return
+        }
+        $q = "Appliquer les actions choisies a {0} jeu(x) ?`r`n`r`nChaque changement est sauvegarde et annulable depuis l'onglet Restauration (le vidage de cache FiveM est definitif mais sans risque)." -f $ids.Count
+        if ([System.Windows.Forms.MessageBox]::Show($q, 'Confirmation', 'YesNo', 'Question') -ne 'Yes') { return }
+    }
+    Invoke-UIAction $(if ($DryRun) { 'Simulation jeux...' } else { 'Optimisation des jeux...' }) {
+        $session = Invoke-FPSGameOptimize -GameId $ids -GpuPref:$gpu -DisableFso:$fso -WriteConfig:$cfg -CleanCache:$cache -DryRun:$DryRun
+        $msg = if ($DryRun) { 'Simulation terminee (aucun changement). Voir le journal.' } else { "Optimisation terminee (session $session). Annulable via l'onglet Restauration." }
+        [void][System.Windows.Forms.MessageBox]::Show($msg, 'FPSBoost Ultimate', 'OK', 'Information')
+    }
+    if (-not $DryRun) { Update-UIGames }
+}
+
+function Invoke-UIGameCopyLaunch {
+    if ($script:UI.GameList.SelectedItems.Count -eq 0) { return }
+    $g = Get-FPSGameById -Id ([string]$script:UI.GameList.SelectedItems[0].Tag)
+    if (-not $g.Launch) {
+        [void][System.Windows.Forms.MessageBox]::Show("Ce jeu n'a pas d'option de lancement conseillee (voir les reglages en jeu).", 'FPSBoost Ultimate', 'OK', 'Information'); return
+    }
+    [System.Windows.Forms.Clipboard]::SetText($g.Launch.Text)
+    [void][System.Windows.Forms.MessageBox]::Show(("Copie dans le presse-papiers :`r`n{0}`r`n`r`nA coller dans : {1}" -f $g.Launch.Text, $g.Launch.Where), 'FPSBoost Ultimate', 'OK', 'Information')
+}
+
+function Invoke-UIGameOpenFolder {
+    if ($script:UI.GameList.SelectedItems.Count -eq 0) { return }
+    $inst = $script:FPSGameInstalls[[string]$script:UI.GameList.SelectedItems[0].Tag]
+    if ($inst -and $inst.Dir -and (Test-Path -LiteralPath $inst.Dir)) { Start-Process explorer.exe -ArgumentList ('"{0}"' -f $inst.Dir) }
+}
+
 function Invoke-UIRestore {
     param([bool]$All)
 
@@ -537,7 +648,7 @@ function Show-FPSMainForm {
 
     $navItems = @(
         @('Hardware', 'Materiel'), @('Analysis', 'Analyse'), @('Optimize', 'Optimisations'),
-        @('Bench', 'Benchmark'), @('Network', 'Reseau'), @('Restore', 'Restauration'), @('Log', 'Journal')
+        @('Bench', 'Benchmark'), @('Network', 'Reseau'), @('Games', 'Jeux'), @('Restore', 'Restauration'), @('Log', 'Journal')
     )
     foreach ($n in $navItems) {
         $b = New-Object System.Windows.Forms.Button
@@ -700,6 +811,62 @@ function Show-FPSMainForm {
         $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
     }
     $script:UI.Pages['Network'] = $p.Page; $content.Controls.Add($p.Page)
+
+    # ---------------- Page Jeux
+    $p = New-UIPage 'Jeux competitifs' 'Cochez les jeux a optimiser (cote Windows), cliquez un jeu pour voir ses reglages conseilles. Les reglages en jeu se font dans le jeu : l''outil les liste, avec leur source.'
+    $split = New-Object System.Windows.Forms.TableLayoutPanel
+    $split.ColumnCount = 2; $split.RowCount = 1
+    [void]$split.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', 400)))
+    [void]$split.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
+    [void]$split.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Percent', 100)))
+    $gl = New-UIListView -Columns @('Jeu', 'Detecte', 'GPU', 'autoexec') -Widths @(170, 80, 70, 70) -Checks $true
+    $gl.MultiSelect = $false
+    $gl.Dock = 'Fill'
+    $gl.Add_SelectedIndexChanged({ Show-UIGameDetail })
+    $script:UI.GameList = $gl
+    $right = New-Object System.Windows.Forms.TableLayoutPanel
+    $right.Dock = 'Fill'; $right.ColumnCount = 1; $right.RowCount = 2
+    [void]$right.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('AutoSize')))
+    [void]$right.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Percent', 100)))
+    $dt = New-Object System.Windows.Forms.Label
+    $dt.AutoSize = $true; $dt.ForeColor = $T.Accent; $dt.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 11)
+    $dt.Margin = New-Object System.Windows.Forms.Padding(8, 0, 0, 6); $dt.Text = 'Selectionnez un jeu'
+    $script:UI.GameDetailTitle = $dt
+    $dv = New-UIListView -Columns @('Reglage', 'Valeur conseillee', 'Source', 'Pourquoi') -Widths @(250, 290, 90, 520)
+    $dv.Dock = 'Fill'
+    $script:UI.GameDetail = $dv
+    $right.Controls.Add($dt, 0, 0)
+    $right.Controls.Add($dv, 0, 1)
+    $split.Controls.Add($gl, 0, 0)
+    $split.Controls.Add($right, 1, 0)
+    Set-UIMain $p $split
+
+    foreach ($def in @(@('ChkGpu', 'GPU hautes perf.', $true), @('ChkCfg', 'autoexec.cfg', $true), @('ChkFso', 'Plein ecran (peu prouve)', $false), @('ChkCache', 'Cache FiveM', $false))) {
+        $cb = New-Object System.Windows.Forms.CheckBox
+        $cb.Text = $def[1]; $cb.Checked = $def[2]; $cb.AutoSize = $true
+        $cb.ForeColor = $T.Text; $cb.Margin = New-Object System.Windows.Forms.Padding(0, 9, 12, 0)
+        $script:UI[$def[0]] = $cb
+        $p.Buttons.Controls.Add($cb)
+    }
+    $btn = New-UIButton 'Optimiser' 120 $true
+    $btn.Add_Click({ Invoke-UIGamesApply $false })
+    $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
+    $btn = New-UIButton 'Simuler' 100
+    $btn.Add_Click({ Invoke-UIGamesApply $true })
+    $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
+    $btn = New-UIButton 'Detecter' 100
+    $btn.Add_Click({ Update-UIGames })
+    $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
+    $btn = New-UIButton 'Copier lancement' 150
+    $btn.Add_Click({ Invoke-UIGameCopyLaunch })
+    $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
+    $btn = New-UIButton 'Dossier du jeu' 130
+    $btn.Add_Click({ Invoke-UIGameOpenFolder })
+    $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
+    $btn = New-UIButton 'Guide (TXT)' 120
+    $btn.Add_Click({ Invoke-UIAction 'Guide des jeux...' { $f = Save-FPSGameGuide; Start-Process notepad.exe -ArgumentList ('"{0}"' -f $f) } })
+    $p.Buttons.Controls.Add($btn); [void]$script:UI.ActionButtons.Add($btn)
+    $script:UI.Pages['Games'] = $p.Page; $content.Controls.Add($p.Page)
 
     # ---------------- Page Restauration
     $p = New-UIPage 'Restauration' 'Annule les modifications a partir des sauvegardes (registre, plans d''alimentation, services).'

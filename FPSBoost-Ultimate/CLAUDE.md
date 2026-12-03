@@ -19,12 +19,13 @@ Utilisateur : francophone. Reponses et chaines de l'outil en francais **sans acc
 
 | Fichier | Role |
 |---|---|
-| `FPSBoost.ps1` | Point d'entree. Params : `-NoGui -Auto -DryRun -Restore -NoElevate -Preset Safe\|Standard\|Max`. Auto-elevation, charge les modules (ordre : Utils, Hardware, Benchmark, Optimize, Network, Restore, UI). |
+| `FPSBoost.ps1` | Point d'entree. Params : `-NoGui -Auto -DryRun -Restore -NoElevate -Preset Safe\|Standard\|Max`. Auto-elevation, charge les modules (ordre : Utils, Hardware, Benchmark, Optimize, Network, Games, Restore, UI). |
 | `Utils.ps1` | Contexte global `$script:FPS`, journal (`Write-FPSLog`), admin, manifeste de session, `Set-RegTracked` (ecriture registre avec sauvegarde de l'etat d'origine), `Get-RegState`, export `.reg`. |
 | `Hardware.ps1` | Detection (CPU/GPU/RAM/disques/OS/BIOS/HAGS/Game Mode/MPO/ReBAR/XMP), analyses lecture seule : overlays, demarrage, memoire virtuelle, NVIDIA (rapport), securite (VBS/HVCI/TPM/SecureBoot), MSI, conseils BIOS, `Get-FPSAnalysis`. |
 | `Benchmark.ps1` | Snapshots avant/apres (CIM, independant de la langue), ecart-type = bruit de mesure, rapport HTML autonome (`New-FPSHtmlReport`). |
 | `Optimize.ps1` | Catalogue des optimisations (`$script:FPSCatalog`), table registre declarative (`$script:RegTweaks`), audit (`Get-FPSAudit`), presets, moteur `Invoke-FPSOptimization`, point de restauration, plans d'alimentation, services, nettoyages, preference GPU par exe. |
 | `Network.ps1` | Diagnostic reseau, test ping/gigue/perte, optimisations carte reseau, liste des tweaks reseau NON appliques. Ajoute ses entrees au catalogue (`$script:FPSCatalog +=`). |
+| `Games.ps1` | Onglet Jeux : catalogue `$script:FPSGames` (12 jeux : CS2, Valorant, Fortnite, FiveM, GTA V, Garry's Mod, Roblox, Apex, R6 Siege, Overwatch 2, Rocket League, LoL), detection (Steam `libraryfolders.vdf`/`appmanifest`, manifestes Epic, chemins connus), reglages conseilles avec source (Editeur/Guides/Communaute), `Invoke-FPSGameOptimize` (pref GPU, flag plein ecran, autoexec.cfg balise, cache FiveM), `Save-FPSGameGuide`. Console : `FPSBoost.ps1 -Games` (lecture seule). |
 | `Restore.ps1` | Restaure depuis `Backup\Session_*\manifest.json`. Params prefixes `Restore*` (alias `-Session -All -List -Force`) pour ne pas ecraser les variables de l'appelant en dot-sourcing. |
 | `UI.ps1` | Fenetre principale : pages Materiel, Analyse, Optimisations, Benchmark, Reseau, Restauration, Journal. |
 | `Logs/ Reports/ Backup/` | Sorties (journaux, rapports HTML/JSON/TXT, sessions de sauvegarde). Gardes vides dans le depot. |
@@ -34,7 +35,7 @@ Utilisateur : francophone. Reponses et chaines de l'outil en francais **sans acc
 - **Session** : `New-FPSSession` cree `Backup\Session_<date>\` + `manifest.json` ; chaque changement est
   ajoute au manifeste AVANT d'etre applique (`Add-FPSManifestEntry`, ecriture immediate).
   Types d'entrees : `Registry`, `ActivePlan`, `PowerPlanCreated`, `Service`, `SPI`, `NetAdapterProperty`,
-  `NetAdapterPower`, `Cleanup` (irreversible), `ProcessClosed`, `RestorePoint`.
+  `NetAdapterPower`, `GameFile` (autoexec.cfg : `Existed` + `BackupFile`, restaure par `Restore-FPSGameFileEntry`, phase 7), `Cleanup` (irreversible), `ProcessClosed`, `RestorePoint`.
 - **Catalogue** : chaque option = `Id, Category, Name, Description, Default, Evidence, Presets, Function`.
   Si l'Id est dans `$script:RegTweaks`, `Invoke-FPSOption` applique le groupe registre puis `Function`.
   `Get-FPSTweakStatus` audite (Applique / Partiel / Non applique / N/A) ; les options reseau passent par `Get-FPSNetTweakStatus`.
@@ -90,6 +91,12 @@ Les services non critiques passent en **Manuel**, jamais Desactive. Toute modifi
   test independant concluant. SysMain n'est desactive que sans aucun HDD.
 - Reseau : tick rate fixe par le serveur ; compte = ping/gigue/perte. Wi-Fi > Ethernet en latence (RTINGS).
   Tweaks non appliques : TcpAckFrequency/TCPNoDelay, NetworkThrottlingIndex, QoS 20 %, auto-tuning off, DNS, offloads off.
+- Jeux : jamais de modification de fichiers/priorite pour Valorant/LoL (Vanguard), Fortnite/Rocket League (EAC), R6 (BattlEye) ;
+  Roblox : FFlags/ClientAppSettings NON touches (aucune doc officielle avec Hyperion) ; options de lancement Steam
+  seulement affichees/copiees (localconfig.vdf non documente). CS2 : options inutiles selon SteamDB (-novid, -tickrate,
+  -d3d9ex), `-high` conseille ; Valve recommande peu d'options. Gains Fortnite "x2-x3" Performance Mode non verifies.
+  Packs FPS FiveM "craques" = risque malware. Pages non lisibles : Epic (403), EA Apex (timeout) -> reglages Apex/Fortnite
+  completes par recherche web. "Rob Run" interprete comme Roblox (a confirmer avec l'utilisateur).
 - Sources lues : doc Microsoft MMCSS, djdallmann/GamingPCSetup, valleyofdoom/PC-Tuning, Atlas, WinUtil, Sophia,
   Optimizer (hellzerg), Tom's Hardware, PCWorld, TechPowerUp, RTINGS, Intel/Dell (EEE), OpenWrt (SQM).
   Babeltech et TechSpot bloquent la lecture automatique.
@@ -111,3 +118,6 @@ Les services non critiques passent en **Manuel**, jamais Desactive. Toute modifi
 - 2026-12-03 : module `Network.ps1` (diagnostic, test ping/gigue/perte, 5 optimisations carte reseau, tweaks
   non appliques documentes), page Reseau, restauration des cartes.
 - 2026-12-03 : creation de `CLAUDE.md` et du hook de rappel (`.claude/`).
+- 2026-12-03 : module `Games.ps1` + page "Jeux" (UI : liste a cocher + reglages par jeu, actions GPU/plein ecran/autoexec/cache FiveM),
+  entree manifeste `GameFile` + phase 7 de `Restore.ps1`, option `-Games` de `FPSBoost.ps1`. Teste : detection, application +
+  restauration complete sur faux jeu (registre HKCU et autoexec existant/absent), page UI (12 jeux, 25 lignes).
