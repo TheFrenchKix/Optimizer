@@ -16,6 +16,8 @@
     Mode console : restaure la derniere session de sauvegarde.
 .PARAMETER Preset
     Safe | Standard | Max : jeu d'optimisations utilise par -Auto (defaut : Standard).
+.PARAMETER Games
+    Mode console : detecte les jeux installes et ecrit le guide des reglages par jeu (Reports\Guide_Jeux_*.txt). Lecture seule.
 .PARAMETER NoElevate
     Ne tente pas de relancer le script en administrateur.
 
@@ -32,6 +34,7 @@ param(
     [switch]$DryRun,
     [switch]$Restore,
     [switch]$NoElevate,
+    [switch]$Games,
     [ValidateSet("Safe", "Standard", "Max")][string]$Preset = "Standard"
 )
 
@@ -47,7 +50,7 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
 
 # Elevation automatique
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin -and -not $NoElevate -and -not $DryRun) {
+if (-not $isAdmin -and -not $NoElevate -and -not $DryRun -and -not $Games) {
     Write-Host 'Privileges administrateur requis : relance elevee...' -ForegroundColor Yellow
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"{0}"' -f $PSCommandPath))
     foreach ($name in @('NoGui', 'Auto', 'DryRun', 'Restore')) {
@@ -65,7 +68,7 @@ if (-not $isAdmin -and -not $NoElevate -and -not $DryRun) {
 }
 
 # Chargement des modules (meme dossier)
-foreach ($module in @('Utils.ps1', 'Hardware.ps1', 'Benchmark.ps1', 'Optimize.ps1', 'Network.ps1', 'Restore.ps1', 'UI.ps1')) {
+foreach ($module in @('Utils.ps1', 'Hardware.ps1', 'Benchmark.ps1', 'Optimize.ps1', 'Network.ps1', 'Games.ps1', 'Restore.ps1', 'UI.ps1')) {
     $path = Join-Path $Root $module
     if (-not (Test-Path -LiteralPath $path)) {
         Write-Host "Module manquant : $path" -ForegroundColor Red
@@ -77,7 +80,15 @@ foreach ($module in @('Utils.ps1', 'Hardware.ps1', 'Benchmark.ps1', 'Optimize.ps
 Initialize-FPSContext -Root $Root
 
 try {
-    if ($Restore) {
+    if ($Games) {
+        $installs = Get-FPSGameInstalls
+        foreach ($g in (Get-FPSGameCatalog)) {
+            $i = $installs[$g.Id]
+            Write-Host ('{0,-28} {1}' -f $g.Name, $(if ($i.Installed) { 'installe : ' + $(if ($i.ExePath) { $i.ExePath } else { $i.Dir }) } else { 'non detecte' }))
+        }
+        Write-Host ("`nGuide : " + (Save-FPSGameGuide)) -ForegroundColor Green
+    }
+    elseif ($Restore) {
         Assert-Admin
         $res = Invoke-FPSRestore
         $res | Format-Table -AutoSize
